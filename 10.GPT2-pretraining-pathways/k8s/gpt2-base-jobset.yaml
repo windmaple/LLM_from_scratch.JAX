@@ -1,0 +1,257 @@
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: gpt2-base
+  namespace: default
+spec:
+  coordinator:
+    replicatedJob: pathways-head
+  failurePolicy:
+    maxRestarts: 3
+  network:
+    enableDNSHostnames: true
+    publishNotReadyAddresses: true
+  startupPolicy:
+    startupPolicyOrder: InOrder
+  replicatedJobs:
+    - name: pathways-head
+      replicas: 1
+      template:
+        metadata:
+          annotations:
+            alpha.jobset.sigs.k8s.io/exclusive-topology: kubernetes.io/hostname
+        spec:
+          backoffLimit: 0
+          completionMode: Indexed
+          completions: 1
+          parallelism: 1
+          template:
+            metadata:
+              annotations:
+                alpha.jobset.sigs.k8s.io/exclusive-topology: kubernetes.io/hostname
+            spec:
+              nodeSelector:
+                cloud.google.com/gke-nodepool: cpu-np
+              restartPolicy: Never
+              volumes:
+                - name: dshm
+                  emptyDir:
+                    medium: Memory
+                    sizeLimit: 32Gi
+                - name: local-data
+                  hostPath:
+                    path: /var/tmp/gpt2-data
+                    type: DirectoryOrCreate
+              initContainers:
+                - name: pathways-rm
+                  image: "us-docker.pkg.dev/cloud-tpu-v2-images/cloud-pathways/server:jax-0.12.1"
+                  imagePullPolicy: Always
+                  args:
+                    - "--server_port=29001"
+                    - "--gcs_scratch_location=gs://maxtext-weiwe/gpt2-pathways/pathways-scratch"
+                    - "--node_type=resource_manager"
+                    - "--instance_count=2"
+                    - "--instance_type=tpuv5e1t:2x4"
+                    - "--enable_gcs_olm=false"
+                  env:
+                    - name: REPLICATED_JOB_NAME
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.annotations['jobset.sigs.k8s.io/replicatedjob-name']"
+                    - name: JOBSET_NAME
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.annotations['jobset.sigs.k8s.io/jobset-name']"
+                    - name: HOST_ADDRESS
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/coordinator']"
+                    - name: TPU_SKIP_MDS_QUERY
+                      value: "true"
+                  ports:
+                    - containerPort: 29001
+                      protocol: TCP
+                    - containerPort: 29002
+                      protocol: TCP
+                  readinessProbe:
+                    tcpSocket:
+                      port: 29001
+                    periodSeconds: 1
+                  resources:
+                    requests:
+                      cpu: "4"
+                      memory: 16G
+                    limits:
+                      cpu: "8"
+                      memory: 32G
+                  restartPolicy: Always
+                - name: pathways-proxy
+                  image: "us-docker.pkg.dev/cloud-tpu-v2-images/cloud-pathways/proxy_server:jax-0.12.1"
+                  imagePullPolicy: Always
+                  args:
+                    - "--server_port=29000"
+                    - "--resource_manager_address=$(PATHWAYS_HEAD):29001"
+                    - "--gcs_scratch_location=gs://maxtext-weiwe/gpt2-pathways/pathways-scratch"
+                  env:
+                    - name: PATHWAYS_HEAD
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/coordinator']"
+                    - name: IFRT_PROXY_USE_INSECURE_GRPC_CREDENTIALS
+                      value: "true"
+                  ports:
+                    - containerPort: 29000
+                      protocol: TCP
+                  readinessProbe:
+                    tcpSocket:
+                      port: 29000
+                    periodSeconds: 1
+                  resources:
+                    requests:
+                      cpu: "8"
+                      memory: 32G
+                    limits:
+                      cpu: "16"
+                      memory: 100G
+                  restartPolicy: Always
+              containers:
+                - name: user-workload
+                  image: "us-docker.pkg.dev/weiwe-jax-gemma-demos/gpt2-pathways/trainer:jax-0.12.1"
+                  imagePullPolicy: Always
+                  args:
+                    - "--model=gpt2"
+                    - "--run-name=gpt2-base-pathways-v3"
+                    - "--batch-size=128"
+                    - "--max-steps=56250"
+                    - "--warmup-steps=500"
+                    - "--learning-rate=6e-4"
+                    - "--min-learning-rate-ratio=0.0"
+                    - "--weight-decay=0.1"
+                    - "--log-every=200"
+                    - "--eval-every=1000"
+                    - "--eval-steps=10"
+                    - "--checkpoint-dir=gs://maxtext-weiwe/gpt2-pathways/checkpoints/gpt2-base-v3"
+                    - "--checkpoint-every=5000"
+                    - "--data-mode=openwebtext"
+                    - "--data-dir=/tmp/openwebtext"
+                    - "--gcs-data-prefix=gs://maxtext-weiwe/gpt2-pathways/data"
+                    - "--wandb-project=GPT2-pretraining"
+                    - "--wandb-mode=online"
+                    - "--generate-tokens=64"
+                  env:
+                    - name: JAX_PLATFORMS
+                      value: proxy
+                    - name: JAX_BACKEND_TARGET
+                      value: "grpc://localhost:29000"
+                    - name: IFRT_PROXY_USE_INSECURE_GRPC_CREDENTIALS
+                      value: "true"
+                    - name: ENABLE_PATHWAYS_PERSISTENCE
+                      value: "1"
+                    - name: XCLOUD_ENVIRONMENT
+                      value: GCP
+                    - name: GCP_PROJECT_ID
+                      value: weiwe-jax-gemma-demos
+                    - name: GKE_CLUSTER_NAME
+                      value: gpt2-pathways
+                    - name: WANDB_API_KEY
+                      valueFrom:
+                        secretKeyRef:
+                          name: wandb-creds
+                          key: WANDB_API_KEY
+                          optional: true
+                  resources:
+                    requests:
+                      cpu: "16"
+                      memory: 32G
+                    limits:
+                      cpu: "32"
+                      memory: 96G
+                  volumeMounts:
+                    - name: dshm
+                      mountPath: /dev/shm
+                    - name: local-data
+                      mountPath: /tmp/openwebtext
+    - name: pathways-worker
+      replicas: 2
+      template:
+        metadata: {}
+        spec:
+          backoffLimit: 1000
+          completionMode: Indexed
+          completions: 1
+          parallelism: 1
+          template:
+            metadata:
+              annotations:
+                alpha.jobset.sigs.k8s.io/exclusive-topology: cloud.google.com/gke-nodepool
+            spec:
+              containers:
+                - name: pathways-worker
+                  image: "us-docker.pkg.dev/cloud-tpu-v2-images/cloud-pathways/server:jax-0.12.1"
+                  imagePullPolicy: Always
+                  args:
+                    - "--resource_manager_address=$(PATHWAYS_HEAD):29001"
+                    - "--server_port=29005"
+                    - "--gcs_scratch_location=gs://maxtext-weiwe/gpt2-pathways/pathways-scratch"
+                    - "--enable_gcs_olm=false"
+                  env:
+                    - name: TPU_MIN_LOG_LEVEL
+                      value: "0"
+                    - name: TF_CPP_MIN_LOG_LEVEL
+                      value: "0"
+                    - name: XCLOUD_ENVIRONMENT
+                      value: GCP
+                    - name: MEGASCALE_GRPC_ENABLE_XOR_TRACER
+                      value: "false"
+                    - name: MEGASCALE_NUM_SLICES
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/replicatedjob-replicas']"
+                    - name: JOBSET_NAME
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.annotations['jobset.sigs.k8s.io/jobset-name']"
+                    - name: REPLICATED_JOB_NAME
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.annotations['jobset.sigs.k8s.io/replicatedjob-name']"
+                    - name: MEGASCALE_SLICE_ID
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/job-index']"
+                    - name: PATHWAYS_HEAD
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/coordinator']"
+                    - name: MEGASCALE_COORDINATOR_ADDRESS
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: "metadata.labels['jobset.sigs.k8s.io/coordinator']"
+                  ports:
+                    - containerPort: 29005
+                      protocol: TCP
+                    - containerPort: 29006
+                      protocol: TCP
+                    - containerPort: 8471
+                      protocol: TCP
+                    - containerPort: 8080
+                      protocol: TCP
+                  resources:
+                    limits:
+                      google.com/tpu: "8"
+                  volumeMounts:
+                    - name: shared-tmp
+                      mountPath: /tmp
+              nodeSelector:
+                cloud.google.com/gke-tpu-accelerator: tpu-v5-lite-podslice
+                cloud.google.com/gke-tpu-topology: 2x4
+              restartPolicy: OnFailure
+              volumes:
+                - name: shared-tmp
+                  hostPath:
+                    path: /tmp
+                    type: DirectoryOrCreate
+  successPolicy:
+    operator: All
+    targetReplicatedJobs:
+      - pathways-head

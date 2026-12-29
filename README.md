@@ -12,3 +12,4 @@ This repository hosts LLM tutorials based on JAX and Flax NNX.
 | [07.dLLM](./07.dLLM/) | Masked diffusion LM | Turn miniGPT into a masked diffusion language model (MDLM / LLaDA) and train it on TinyStories |
 | [08.RLVR](./08.RLVR/) | GRPO math reasoning | Train Gemma 3 1B into a math reasoning model on GSM8K with GRPO |
 | [09.OPD](./09.OPD/) | On-policy distillation | Distill Gemma 4 31B's native thinking format into Gemma 3 1B on GSM8K via on-policy distillation |
+| [10.GPT2-pretraining-pathways](./10.GPT2-pretraining-pathways/) | GPT-2 on Pathways on Cloud | Pretrain GPT-2 (124M to 1.56B) across 2x TPU v5e-8 hosts with Pathways on Cloud, vanilla Flax NNX, and Google Grain |

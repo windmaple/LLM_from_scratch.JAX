@@ -1,0 +1,15 @@
+# Pinned JAX version matches Pathways server/proxy image tag jax-0.12.1
+jax==0.12.1
+flax==0.12.12
+optax==0.2.9
+orbax-checkpoint==0.12.13
+grain==0.2.19
+pathwaysutils==0.1.15
+numpy>=1.26.0,<3
+tiktoken==0.14.0
+wandb>=0.19.0
+google-cloud-storage>=2.18.0
+kaggle>=1.6.17
+six>=1.16.0
+pyyaml>=6.0
+pytest>=8.0.0

@@ -1,0 +1,18 @@
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-t"
+      - "${_IMAGE_URI}"
+      - "."
+  - name: "${_IMAGE_URI}"
+    entrypoint: "pytest"
+    args:
+      - "-v"
+      - "tests/"
+images:
+  - "${_IMAGE_URI}"
+options:
+  machineType: "E2_HIGHCPU_8"
+substitutions:
+  _IMAGE_URI: "us-docker.pkg.dev/weiwe-jax-gemma-demos/gpt2-pathways/trainer:jax-0.12.1"
