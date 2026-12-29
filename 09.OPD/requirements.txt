@@ -1,0 +1,11 @@
+jax
+flax
+optax
+orbax-checkpoint
+qwix
+google-tunix>=0.1.8
+transformers
+datasets
+huggingface-hub
+numpy
+matplotlib

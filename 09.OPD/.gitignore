@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+artifacts/gemma3_1b_opd_*_lora/
+wandb/
